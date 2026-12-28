@@ -10,7 +10,9 @@ const JR = ["DIM.", "LUN.", "MAR.", "MER.", "JEU.", "VEN.", "SAM."];
 const GOLD = "#ffd36a";
 
 const inp = String((typeof args !== "undefined" && (args.shortcutParameter || (args.plainTexts && args.plainTexts[0]))) || "").trim();
-const OFF = Math.max(0, Math.min(6, parseInt(inp, 10) || 0));
+// Sans entrée : un chiffre à la fin du nom du script choisit le jour (« EldoWallpaper 1 » = hier)
+const nomJour = (Script.name().match(/(\d)\s*$/) || [])[1];
+const OFF = Math.max(0, Math.min(6, parseInt(inp || nomJour, 10) || 0));
 const force = NAMES.indexOf(inp.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
 
 let d = null;
