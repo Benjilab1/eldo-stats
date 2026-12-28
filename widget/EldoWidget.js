@@ -16,12 +16,54 @@ async function load() {
   }
 }
 
+// ---------------------------------------------------------------- Jours passés
+// Paramètre du widget : vide = aujourd'hui, 1 = hier, 2 = avant-hier, etc.
+const OFF = Math.max(0, Math.min(365, parseInt((typeof args !== "undefined" && args.widgetParameter) || "0", 10) || 0));
+const isoD = (x) => x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+async function pastDay(cur, off) {
+  const D = new Date(); D.setHours(12, 0, 0, 0); D.setDate(D.getDate() - off);
+  const k = isoD(D), key = "eldo_jour_" + k;
+  let s = null;
+  try {
+    if (Keychain.contains(key)) s = JSON.parse(Keychain.get(key));
+    else {
+      const end = new Date(D); end.setHours(0, 0, 0, 0); end.setDate(end.getDate() + 1);
+      const r = new Request("https://api.github.com/repos/Benjilab1/eldo-stats/commits?path=stats.json&per_page=1&until=" + encodeURIComponent(end.toISOString()));
+      r.timeoutInterval = 10;
+      const c = await r.loadJSON();
+      const q = new Request("https://raw.githubusercontent.com/Benjilab1/eldo-stats/" + c[0].sha + "/stats.json");
+      q.timeoutInterval = 10;
+      const j = await q.loadJSON();
+      const L = (j.log || []).filter((x) => x.t.slice(0, 10) === k);
+      s = { v: j.date === k ? j.jour : 0, obj: j.objectifJour || j.objectif, j7: j.jours7 || [],
+            sp: L.filter((x) => x.g === "spotify").length, pr: L.filter((x) => /premium/i.test(x.r)).length, n: L.length };
+      Keychain.set(key, JSON.stringify(s));
+    }
+  } catch (e) {}
+  const fix = (cur.jours7 || []).find((x) => x.d === k); // chiffre corrigé (annulations retirées)
+  if (!s && !fix) return null;
+  const v = fix ? fix.v : s.v;
+  const log = cur.log || [];
+  if (log.length && log[0].t.slice(0, 10) < k) {
+    const L = log.filter((x) => x.t.slice(0, 10) === k);
+    s = Object.assign(s || { j7: cur.jours7 }, { sp: L.filter((x) => x.g === "spotify").length, pr: L.filter((x) => /premium/i.test(x.r)).length, n: L.length });
+  }
+  const names = ["DIM.", "LUN.", "MAR.", "MER.", "JEU.", "VEN.", "SAM."];
+  return { v, k, date: D, obj: (s && s.obj) || cur.objectifJour || 115, j7: (s && s.j7) || [], n: s ? s.n : null, sp: s ? s.sp : null, pr: s ? s.pr : null,
+           label: off === 1 ? "Hier" : off === 2 ? "Avant-hier" : "Il y a " + off + " jours", court: names[D.getDay()] + " " + D.getDate() };
+}
+
 const fmt = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-const d = await load();
+let d = await load();
 const now = new Date();
+const P = d && OFF > 0 ? await pastDay(d, OFF) : null;
+if (OFF > 0) {
+  if (P) d = Object.assign({}, d, { jour: P.v, comptes: P.n || 0, objectifJour: P.obj, jours7: P.j7, streak: 0, bestDay: null, ajour: true });
+  else d = null;
+}
 
 // Remise à zéro automatique quand on change de jour / semaine / mois
-if (d) {
+if (d && !P) {
   const iso = (x) => x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
   const monday = (x) => { const m = new Date(x); m.setHours(0, 0, 0, 0); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); return m; };
   const last = new Date(d.date + "T12:00:00");
@@ -45,7 +87,7 @@ const THEMES = [
   { n: "ROYAL",  top: "#0c0620", bot: "#2b1450", a: "#b38bff", b: "#ffc861" }, // vendredi
   { n: "SUNSET", top: "#160620", bot: "#4a1030", a: "#ff8a5c", b: "#ff4f8b" }, // samedi
 ];
-const T = THEMES[now.getDay()];
+const T = THEMES[(P ? P.date : now).getDay()];
 
 // Moment de la journée : teinte qu'on mélange au thème (k = force du mélange)
 const H = now.getHours() + now.getMinutes() / 60;
@@ -68,7 +110,8 @@ const mix = (a, b, t) => { const A = hex(a), B = hex(b); return toHex(A.map((v, 
 const col = (h, al) => new Color(h, al === undefined ? 1 : al);
 
 // Générateur pseudo-aléatoire stable pour la journée (les étoiles ne sautent pas à chaque rafraîchissement)
-let seed = now.getFullYear() * 400 + now.getMonth() * 32 + now.getDate();
+const sd = P ? P.date : now;
+let seed = sd.getFullYear() * 400 + sd.getMonth() * 32 + sd.getDate();
 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
 // ---------------------------------------------------------------- Fond dessiné
@@ -231,36 +274,49 @@ const txt = (stack, s, font, color, opacity) => {
 // ---------------------------------------------------------------- Widget
 const fam = config.widgetFamily || "medium";
 const w = new ListWidget();
-w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
-w.url = "scriptable:///run/" + encodeURIComponent(Script.name());
+w.refreshAfterDate = new Date(Date.now() + (P ? 60 : 15) * 60 * 1000);
+w.url = "scriptable:///run/" + encodeURIComponent(Script.name()) + "?jour=" + OFF;
 
 if (!d) {
-  txt(w, "Eldo : pas de données", Font.systemFont(12));
+  txt(w, OFF > 0 ? "Eldo : pas de données pour ce jour" : "Eldo : pas de données", Font.systemFont(12));
 
 } else if (fam === "accessoryRectangular") {
-  txt(w, goal ? "OBJECTIF ✓" + (record ? " · RECORD" : "") : "AUJOURD'HUI", Font.semiboldRoundedSystemFont(11), Color.white(), 0.75);
+  txt(w, goal ? (P ? P.label.toUpperCase() + " ✓" : "OBJECTIF ✓") + (record ? " · RECORD" : "") : (P ? P.label.toUpperCase() : "AUJOURD'HUI"), Font.semiboldRoundedSystemFont(11), Color.white(), 0.75);
   txt(w, fmt(d.jour) + " $", Font.boldRoundedSystemFont(24));
   w.addSpacer(3);
   w.addImage(barImage(150, 5, pct, Color.white(), new Color("#ffffff", 0.3))).imageSize = new Size(150, 5);
   w.addSpacer(3);
-  txt(w, d.comptes + " comptes · obj. " + d.objectifJour + " $" + (streak >= 3 ? " · 🔥" + streak : ""), Font.mediumRoundedSystemFont(11), Color.white(), 0.8);
+  txt(w, d.comptes + (P ? " ventes" : " comptes") + " · obj. " + d.objectifJour + " $" + (streak >= 3 ? " · 🔥" + streak : ""), Font.mediumRoundedSystemFont(11), Color.white(), 0.8);
 
 } else if (fam === "accessoryCircular") {
   const img = w.addImage(ringImage(76, 6, (d.joursStock || 0) / 14, fmt(d.stock), "stock"));
   img.applyFillingContentMode(); img.centerAlignImage();
 
 } else if (fam === "accessoryInline") {
-  txt(w, fmt(d.jour) + " $ · " + d.comptes + " comptes" + (goal ? " ✓" : ""), Font.systemFont(12));
+  txt(w, (P ? P.label + " " : "") + fmt(d.jour) + " $ · " + d.comptes + (P ? " ventes" : " comptes") + (goal ? " ✓" : ""), Font.systemFont(12));
 
 } else {
   // ---------- Écran d'accueil ----------
   const small = fam === "small", large = fam === "large";
   const W = small ? 170 : 340, Hh = large ? 354 : 170;
-  w.backgroundImage = background(W, Hh);
+  // Beau décor (téléchargé une fois) ; sinon l'ancien fond dessiné
+  try {
+    const NF = ["GLACE", "NEON", "OCEAN", "MATRIX", "FEU", "ROYAL", "SUNSET"], fz = FileManager.local();
+    const nv = pct >= 2 ? 2 : pct >= 1 ? 1 : 0, fn = (small || large ? "carre_" : "large_") + NF[(P ? P.date : now).getDay()] + "_" + nv + ".jpg";
+    const pz = fz.joinPath(fz.documentsDirectory(), "eldo1_" + fn);
+    if (!fz.fileExists(pz)) {
+      const r = new Request("https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/widget/img/" + fn); r.timeoutInterval = 12;
+      const b = await r.load();
+      if (r.response && r.response.statusCode && r.response.statusCode !== 200) throw new Error("décor");
+      fz.write(pz, b);
+    }
+    const im = fz.readImage(pz); if (!im) throw new Error("décor");
+    w.backgroundImage = im;
+  } catch (e) { w.backgroundImage = background(W, Hh); }
   w.setPadding(14, 16, 14, 16);
 
-  const ACC = goal ? new Color("#ffd36a") : new Color(T.a);
-  const MUTED = new Color("#ffffff", 0.72);
+  const ACC = goal ? new Color("#ffd36a") : new Color(["#7fe7ff", "#ff8ad6", "#5ffbe4", "#39ff7a", "#ffa24a", "#d3b4ff", "#ffc79a"][(P ? P.date : now).getDay()]);
+  const MUTED = new Color("#ffffff", 0.85);
 
   // En-tête : ELDORADO · thème du jour · badges
   const head = w.addStack(); head.centerAlignContent();
@@ -269,14 +325,14 @@ if (!d) {
   head.addSpacer();
   const badges = (record ? "👑" : "") + (goal ? "🏆" : "") + (streak >= 3 ? "🔥" + streak : "");
   if (badges) txt(head, badges, Font.boldRoundedSystemFont(11), Color.white());
-  else if (!small) txt(head, d.ajour ? "MAJ " + (d.maj || "").slice(11, 16) : "pas encore de ventes", Font.mediumRoundedSystemFont(10), MUTED);
+  else if (!small) txt(head, P ? P.court : d.ajour ? "MAJ " + (d.maj || "").slice(11, 16) : "pas encore de ventes", Font.mediumRoundedSystemFont(10), MUTED);
   w.addSpacer(6);
 
   const body = w.addStack(); body.layoutHorizontally();
   const left = body.addStack(); left.layoutVertically();
-  txt(left, record ? "Nouveau record !" : goal ? "Objectif explosé" : "Aujourd'hui", Font.mediumRoundedSystemFont(11), MUTED);
+  txt(left, P ? P.label : record ? "Nouveau record !" : goal ? "Objectif explosé" : "Aujourd'hui", Font.mediumRoundedSystemFont(11), MUTED);
   txt(left, fmt(d.jour) + " $", Font.heavyRoundedSystemFont(small ? 26 : 30), goal ? new Color("#ffe9a8") : Color.white());
-  txt(left, d.comptes + " comptes vendus", Font.mediumRoundedSystemFont(11), MUTED);
+  txt(left, P ? (P.n === null ? "détail indisponible" : P.n + " ventes") : d.comptes + " comptes vendus", Font.mediumRoundedSystemFont(11), MUTED);
   left.addSpacer(6);
   const bw = small ? 120 : 132;
   left.addImage(barImage(bw, 6, pct, ACC, new Color("#ffffff", 0.22))).imageSize = new Size(bw, 6);
@@ -308,15 +364,55 @@ if (!d) {
       txt(s, label, Font.mediumRoundedSystemFont(9), MUTED);
       txt(s, value, Font.boldRoundedSystemFont(13));
     };
+    if (P) {
+      const has = P.n !== null;
+      stat("RR / 10G", has ? String(P.n - P.pr - P.sp) : "–"); row.addSpacer(10);
+      stat("PREMIUM", has ? String(P.pr) : "–"); row.addSpacer(10);
+      stat("SPOTIFY", has ? String(P.sp) : "–");
+    } else {
     stat("SEMAINE", fmt(d.semaine) + " $"); row.addSpacer(8);
     stat((d.moisNom || "MOIS").toUpperCase(), fmt(d.mois) + " $"); row.addSpacer(8);
     stat("STOCK", fmt(d.stock));
+    }
   } else {
     w.addSpacer();
-    txt(w, "Sem. " + fmt(d.semaine) + " $ · Stock " + fmt(d.stock), Font.mediumRoundedSystemFont(10), MUTED);
+    txt(w, P ? (P.n === null ? P.court : (P.n - P.sp) + " LoL · " + P.sp + " Spotify") : "Sem. " + fmt(d.semaine) + " $ · Stock " + fmt(d.stock), Font.mediumRoundedSystemFont(10), MUTED);
+  }
+  if (large) {
+    // Les jours d'avant, un par ligne
+    w.addSpacer();
+    const base = P ? P.date : now, all = {}; (d.jours7 || []).forEach((x) => { all[x.d] = x.v; });
+    const NJ = ["Dim.", "Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam."];
+    const rows = [1, 2, 3, 4, 5].map((o) => { const x = new Date(base); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - o); return { l: !P && o === 1 ? "Hier" : !P && o === 2 ? "Avant-hier" : NJ[x.getDay()] + " " + x.getDate(), v: all[isoD(x)] }; }).filter((x) => x.v !== undefined);
+    const top = Math.max(d.objectifJour, ...rows.map((x) => x.v));
+    rows.forEach((x) => {
+      const ok = x.v >= d.objectifJour, r = w.addStack(); r.centerAlignContent();
+      const a = r.addStack(); a.size = new Size(82, 20); a.centerAlignContent(); txt(a, x.l, Font.semiboldRoundedSystemFont(13), MUTED); a.addSpacer();
+      r.addImage(barImage(150, 8, Math.sqrt(x.v / top), ok ? new Color("#ffd36a") : ACC, new Color("#ffffff", 0.18))).imageSize = new Size(150, 8);
+      r.addSpacer();
+      txt(r, fmt(x.v) + " $", Font.heavyRoundedSystemFont(15), ok ? new Color("#ffe9a8") : Color.white());
+      w.addSpacer(7);
+    });
   }
 }
 
 if (config.runsInWidget) Script.setWidget(w);
-else await w.presentMedium();
+else {
+  // Ouvert depuis le widget : on affiche les jours, avec ‹ › et glissement
+  const fm = FileManager.local(), cache = fm.joinPath(fm.documentsDirectory(), "Eldo_jours.html");
+  let html = null;
+  try {
+    const r = new Request("https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/widget/jours.html?t=" + Date.now());
+    r.timeoutInterval = 10;
+    html = await r.loadString();
+    if (html && html.includes("__OFF__")) fm.writeString(cache, html); else html = null;
+  } catch (e) {}
+  if (!html && fm.fileExists(cache)) html = fm.readString(cache);
+  if (html) {
+    const j = parseInt((args.queryParameters && args.queryParameters.jour) || "0", 10) || 0;
+    const wv = new WebView();
+    await wv.loadHTML(html.replace("__OFF__", String(j)), "https://raw.githubusercontent.com/");
+    await wv.present(true);
+  } else await w.presentMedium();
+}
 Script.complete();
