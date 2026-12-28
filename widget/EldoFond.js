@@ -1,11 +1,7 @@
 // Eldo — fond d'écran verrouillé (Scriptable). Décor animé figé du jour + chiffres.
-// Décor : 7 thèmes (un par jour) x 3 niveaux selon le bénéfice : normal, objectif atteint (or), 2x l'objectif (rayons d'or).
-// Entrée du raccourci (facultatif) : 1 = hier, 2 = avant-hier… (jusqu'à 6), ou un nom de thème (« feu »).
+// Décor : 256 mondes, un nouveau chaque heure. Selon le bénéfice : normal, objectif atteint (poussière d'or), 2x l'objectif (rayons d'or).
+// Entrée du raccourci (facultatif) : 1 = hier, 2 = avant-hier… (jusqu'à 6), ou un nom de monde (« ville », « volcan »…).
 const BASE = "https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/";
-const fm = FileManager.local(), dir = fm.documentsDirectory();
-const NAMES = ["GLACE", "NEON", "OCEAN", "MATRIX", "FEU", "ROYAL", "SUNSET"];
-const JOLI = ["GLACE", "NÉON", "OCÉAN", "MATRIX", "FEU", "ROYAL", "SUNSET"];
-const ACC = ["#7fe7ff", "#ff5fc4", "#3df0d8", "#39ff7a", "#ff8a3a", "#c9a2ff", "#ffb07a"];
 const JR = ["DIM.", "LUN.", "MAR.", "MER.", "JEU.", "VEN.", "SAM."];
 const GOLD = "#ffd36a";
 
@@ -13,7 +9,33 @@ const inp = String((typeof args !== "undefined" && (args.shortcutParameter || (a
 // Sans entrée : un chiffre à la fin du nom du script choisit le jour (« EldoWallpaper 1 » = hier)
 const nomJour = (Script.name().match(/(\d)\s*$/) || [])[1];
 const OFF = Math.max(0, Math.min(6, parseInt(inp || nomJour, 10) || 0));
-const force = NAMES.indexOf(inp.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+// Monde du moment : change toutes les heures (256 mondes à la suite) ; un jour passé garde toujours le même.
+const fz = FileManager.local(), dz = fz.documentsDirectory(), MB = "https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/widget/";
+const jourN = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
+let nM = OFF === 0 ? Math.floor(Date.now() / 3600000) % 256 : ((jourN - OFF) * 37 + 11) % 256;
+let LM = null;
+try {
+  const pm = fz.joinPath(dz, "eldo_mondes2.json");
+  if (fz.fileExists(pm)) LM = JSON.parse(fz.readString(pm));
+  else { const r = new Request(MB + "mondes.json"); r.timeoutInterval = 10; LM = await r.loadJSON(); fz.writeString(pm, JSON.stringify(LM)); }
+} catch (e) {}
+async function imgMonde(n) {
+  const p = fz.joinPath(dz, "eldo2_" + n);
+  if (!fz.fileExists(p)) {
+    const r = new Request(MB + "img/" + n); r.timeoutInterval = 20;
+    const b = await r.load();
+    if (r.response && r.response.statusCode && r.response.statusCode !== 200) throw new Error("décor");
+    try { // ménage : on garde peu d'images sur le téléphone
+      const v = fz.listContents(dz).filter((f) => /^eldo1_|^eldo2_m/.test(f));
+      if (v.length > 20) v.forEach((f) => { try { fz.remove(fz.joinPath(dz, f)); } catch (e) {} });
+    } catch (e) {}
+    fz.write(p, b);
+  }
+  const im = fz.readImage(p); if (!im) throw new Error("décor");
+  return im;
+}
+const sansAcc = (s) => s.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+if (LM && inp && !/^\d+$/.test(inp)) { const q = LM.map((m, i) => [m[0], i]).filter((m) => sansAcc(m[0]).includes(sansAcc(inp))); if (q.length) nM = q[Math.floor(Date.now() / 3600000) % q.length][1]; }
 
 let d = null;
 try {
@@ -31,28 +53,17 @@ const D = day(OFF), key = iso(D), val = V[key], obj = d.objectifJour || d.object
 const v = val === undefined ? 0 : val, pct = v / obj;
 const niv = pct >= 2 ? 2 : pct >= 1 ? 1 : 0;
 const record = OFF === 0 && d.bestDay && v > d.bestDay.v;
-const th = force >= 0 ? force : D.getDay(), A = niv ? GOLD : ACC[th];
-
-// Décor : téléchargé une fois puis gardé sur le téléphone
-async function decor() {
-  const n = "fond_" + NAMES[th] + "_" + niv + ".jpg", p = fm.joinPath(dir, "eldo1_" + n);
-  if (!fm.fileExists(p)) {
-    const r = new Request(BASE + "widget/img/" + n); r.timeoutInterval = 20;
-    const b = await r.load();
-    if (r.response && r.response.statusCode && r.response.statusCode !== 200) throw new Error("décor");
-    fm.write(p, b);
-  }
-  return fm.readImage(p);
-}
+const M = LM && LM[nM] ? LM[nM] : ["ELDORADO", "#8fd0ff"], A = niv ? GOLD : M[1];
 
 const S = Device.screenSize(), k = S.width / 393, W = 393, H = S.height / k;
 const c = new DrawContext(); c.size = S; c.opaque = true; c.respectScreenScale = true;
 const R = (x, y, w, h) => new Rect(x * k, y * k, w * k, h * k);
 const col = (h, a) => new Color(h, a === undefined ? 1 : a);
 try {
-  const im = await decor(), q = Math.max(W / im.size.width, H / im.size.height), w = im.size.width * q, h = im.size.height * q;
+  const im = await imgMonde("m" + nM + ".jpg"), q = Math.max(W / im.size.width, H / im.size.height), w = im.size.width * q, h = im.size.height * q;
   c.drawImageInRect(im, R((W - w) / 2, (H - h) * 0.4, w, h));
 } catch (e) { c.setFillColor(col("#0b0420")); c.fillRect(R(0, 0, W, H)); }
+if (niv) try { c.drawImageInRect(await imgMonde("or_" + niv + ".png"), R(0, 0, W, H)); } catch (e) {}
 
 const T = (s, x, y, w, size, f, color, al) => {
   c.setFont(Font[f || "boldRoundedSystemFont"](size * k)); c.setTextColor(color || Color.white());
@@ -122,7 +133,7 @@ const last = new Date(d.date + "T12:00:00"), now = new Date();
   T(a[0], 24 + i * 86.5, 658, 86, 11, "boldRoundedSystemFont", SOFT);
   T(a[1], 24 + i * 86.5, 673, 86, 17, "heavyRoundedSystemFont");
 });
-T(JOLI[th] + "  ·  " + JR[D.getDay()] + " " + D.getDate() + "  ·  MAJ " + (d.maj || "").slice(11, 16), 20, 711, 353, 11, "semiboldRoundedSystemFont", SOFT);
+T(M[0] + "  ·  " + JR[D.getDay()] + " " + D.getDate() + "  ·  MAJ " + (d.maj || "").slice(11, 16), 20, 711, 353, 11, "semiboldRoundedSystemFont", SOFT);
 
 if (record) {
   let z = D.getDate() * 97 + 7; const q = () => { z = (z * 16807) % 2147483647; return z / 2147483647; };

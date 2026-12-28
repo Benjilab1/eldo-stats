@@ -19,6 +19,31 @@ async function load() {
 // ---------------------------------------------------------------- Jours passés
 // Paramètre du widget : vide = aujourd'hui, 1 = hier, 2 = avant-hier, etc.
 const OFF = Math.max(0, Math.min(365, parseInt((typeof args !== "undefined" && args.widgetParameter) || "0", 10) || 0));
+// Monde du moment : change toutes les heures (256 mondes à la suite) ; un jour passé garde toujours le même.
+const fz = FileManager.local(), dz = fz.documentsDirectory(), MB = "https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/widget/";
+const jourN = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
+let nM = OFF === 0 ? Math.floor(Date.now() / 3600000) % 256 : ((jourN - OFF) * 37 + 11) % 256;
+let LM = null;
+try {
+  const pm = fz.joinPath(dz, "eldo_mondes2.json");
+  if (fz.fileExists(pm)) LM = JSON.parse(fz.readString(pm));
+  else { const r = new Request(MB + "mondes.json"); r.timeoutInterval = 10; LM = await r.loadJSON(); fz.writeString(pm, JSON.stringify(LM)); }
+} catch (e) {}
+async function imgMonde(n) {
+  const p = fz.joinPath(dz, "eldo2_" + n);
+  if (!fz.fileExists(p)) {
+    const r = new Request(MB + "img/" + n); r.timeoutInterval = 20;
+    const b = await r.load();
+    if (r.response && r.response.statusCode && r.response.statusCode !== 200) throw new Error("décor");
+    try { // ménage : on garde peu d'images sur le téléphone
+      const v = fz.listContents(dz).filter((f) => /^eldo1_|^eldo2_m/.test(f));
+      if (v.length > 20) v.forEach((f) => { try { fz.remove(fz.joinPath(dz, f)); } catch (e) {} });
+    } catch (e) {}
+    fz.write(p, b);
+  }
+  const im = fz.readImage(p); if (!im) throw new Error("décor");
+  return im;
+}
 const isoD = (x) => x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
 async function pastDay(cur, off) {
   const D = new Date(); D.setHours(12, 0, 0, 0); D.setDate(D.getDate() - off);
@@ -299,29 +324,25 @@ if (!d) {
   // ---------- Écran d'accueil ----------
   const small = fam === "small", large = fam === "large";
   const W = small ? 170 : 340, Hh = large ? 354 : 170;
-  // Beau décor (téléchargé une fois) ; sinon l'ancien fond dessiné
+  // Décor : le monde du moment, recadré à la taille du widget ; sinon l'ancien fond dessiné
   try {
-    const NF = ["GLACE", "NEON", "OCEAN", "MATRIX", "FEU", "ROYAL", "SUNSET"], fz = FileManager.local();
-    const nv = pct >= 2 ? 2 : pct >= 1 ? 1 : 0, fn = (small || large ? "carre_" : "large_") + NF[(P ? P.date : now).getDay()] + "_" + nv + ".jpg";
-    const pz = fz.joinPath(fz.documentsDirectory(), "eldo1_" + fn);
-    if (!fz.fileExists(pz)) {
-      const r = new Request("https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/widget/img/" + fn); r.timeoutInterval = 12;
-      const b = await r.load();
-      if (r.response && r.response.statusCode && r.response.statusCode !== 200) throw new Error("décor");
-      fz.write(pz, b);
-    }
-    const im = fz.readImage(pz); if (!im) throw new Error("décor");
-    w.backgroundImage = im;
+    const im = await imgMonde("m" + nM + ".jpg"), g = new DrawContext();
+    g.size = new Size(W, Hh); g.opaque = true; g.respectScreenScale = true;
+    const iw = W, ih = (W * im.size.height) / im.size.width, y0 = -Math.min(ih - Hh, ih * (large ? 0.3 : small ? 0.27 : 0.32));
+    g.drawImageInRect(im, new Rect(0, y0, iw, ih));
+    if (goal) try { g.drawImageInRect(await imgMonde("or_" + (pct >= 2 ? 2 : 1) + ".png"), new Rect(0, y0, iw, ih)); } catch (e) {}
+    g.setFillColor(new Color("#05030f", 0.5)); g.fillRect(new Rect(0, 0, W, Hh)); // voile : chiffres lisibles
+    w.backgroundImage = g.getImage();
   } catch (e) { w.backgroundImage = background(W, Hh); }
   w.setPadding(14, 16, 14, 16);
 
-  const ACC = goal ? new Color("#ffd36a") : new Color(["#7fe7ff", "#ff8ad6", "#5ffbe4", "#39ff7a", "#ffa24a", "#d3b4ff", "#ffc79a"][(P ? P.date : now).getDay()]);
+  const ACC = goal ? new Color("#ffd36a") : new Color(LM && LM[nM] ? LM[nM][1] : T.a);
   const MUTED = new Color("#ffffff", 0.85);
 
   // En-tête : ELDORADO · thème du jour · badges
   const head = w.addStack(); head.centerAlignContent();
   txt(head, small ? "ELDO" : "ELDORADO", Font.heavyRoundedSystemFont(11), ACC);
-  txt(head, " · " + T.n, Font.semiboldRoundedSystemFont(10), MUTED);
+  txt(head, " · " + (LM && LM[nM] ? LM[nM][0] : T.n), Font.semiboldRoundedSystemFont(10), MUTED);
   head.addSpacer();
   const badges = (record ? "👑" : "") + (goal ? "🏆" : "") + (streak >= 3 ? "🔥" + streak : "");
   if (badges) txt(head, badges, Font.boldRoundedSystemFont(11), Color.white());
