@@ -204,7 +204,10 @@ let cache={};
 function draw(c,W,H,t,n,x,y,r){const f=info(n),u=Math.sqrt(W*H)/600,s=c.canvas.width/W,k=[n,W,H,s,x|0,y|0].join();
   if(cache.k!==k){const e=document.createElement('canvas');e.width=Math.round(W*s);e.height=Math.round(H*s);const g=e.getContext('2d');g.scale(s,s);B[f.b][1](g,W,H,x,y,r,rng(n*31+5),f.p,u);cache={k,e}}
   c.drawImage(cache.e,0,0,W,H);c.save();B[f.b][2](c,W,H,t,rng(n*17+3),f.p,u,x,r,y);c.restore()}
-const N=256,num=(off)=>off===0?Math.floor(Date.now()/36e5)%N:((Math.floor((Date.now()-new Date().getTimezoneOffset()*6e4)/864e5)-off)*37+11)%N;
+// Lever / coucher du soleil à Collombey (heure en ms) — un monde clair au lever, un monde de nuit au coucher
+const soleil = (j) => { const d = new Date(j); d.setHours(12, 0, 0, 0); const r = Math.PI / 180, n = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5), b = 2 * Math.PI * (n - 81) / 364, eq = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b), de = -23.44 * r * Math.cos(2 * Math.PI * (n + 10) / 365), la = 46.27 * r, h = Math.acos((Math.sin(-0.833 * r) - Math.sin(la) * Math.sin(de)) / (Math.cos(la) * Math.cos(de))) / r * 4, midi = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) + (720 - 4 * 6.95 - eq) * 6e4; return [midi - h * 6e4, midi + h * 6e4]; };
+const choixMonde = (off, nuits) => { const now = Date.now(), k = Math.floor((now - new Date().getTimezoneOffset() * 6e4) / 864e5), s = soleil(now), L = (v) => nuits.map((x, i) => [x ? 1 : 0, i]).filter((x) => x[0] === v).map((x) => x[1]), J = L(0), N = L(1); return off > 0 ? J[(k - off) % J.length] : now < s[0] ? N[(k - 1) % N.length] : now < s[1] ? J[k % J.length] : N[k % N.length]; };
+const N=256,num=off=>choixMonde(off,num.l=num.l||[...Array(N).keys()].map(n=>info(n).p[6]));
 return{draw,info,B,N,num}})();
 </script>
 <script>

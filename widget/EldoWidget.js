@@ -19,15 +19,18 @@ async function load() {
 // ---------------------------------------------------------------- Jours passés
 // Paramètre du widget : vide = aujourd'hui, 1 = hier, 2 = avant-hier, etc.
 const OFF = Math.max(0, Math.min(365, parseInt((typeof args !== "undefined" && args.widgetParameter) || "0", 10) || 0));
-// Monde du moment : change toutes les heures (256 mondes à la suite) ; un jour passé garde toujours le même.
+// Monde du moment : un au lever du soleil, un au coucher. Un jour passé garde son monde de la journée.
+// Lever / coucher du soleil à Collombey (heure en ms) — un monde clair au lever, un monde de nuit au coucher
+const soleil = (j) => { const d = new Date(j); d.setHours(12, 0, 0, 0); const r = Math.PI / 180, n = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5), b = 2 * Math.PI * (n - 81) / 364, eq = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b), de = -23.44 * r * Math.cos(2 * Math.PI * (n + 10) / 365), la = 46.27 * r, h = Math.acos((Math.sin(-0.833 * r) - Math.sin(la) * Math.sin(de)) / (Math.cos(la) * Math.cos(de))) / r * 4, midi = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) + (720 - 4 * 6.95 - eq) * 6e4; return [midi - h * 6e4, midi + h * 6e4]; };
+const choixMonde = (off, nuits) => { const now = Date.now(), k = Math.floor((now - new Date().getTimezoneOffset() * 6e4) / 864e5), s = soleil(now), L = (v) => nuits.map((x, i) => [x ? 1 : 0, i]).filter((x) => x[0] === v).map((x) => x[1]), J = L(0), N = L(1); return off > 0 ? J[(k - off) % J.length] : now < s[0] ? N[(k - 1) % N.length] : now < s[1] ? J[k % J.length] : N[k % N.length]; };
 const fz = FileManager.local(), dz = fz.documentsDirectory(), MB = "https://raw.githubusercontent.com/Benjilab1/eldo-stats/main/widget/";
-const jourN = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
-let nM = OFF === 0 ? Math.floor(Date.now() / 3600000) % 256 : ((jourN - OFF) * 37 + 11) % 256;
+let nM = 0;
 let LM = null;
 try {
-  const pm = fz.joinPath(dz, "eldo_mondes2.json");
+  const pm = fz.joinPath(dz, "eldo_mondes3.json");
   if (fz.fileExists(pm)) LM = JSON.parse(fz.readString(pm));
   else { const r = new Request(MB + "mondes.json"); r.timeoutInterval = 10; LM = await r.loadJSON(); fz.writeString(pm, JSON.stringify(LM)); }
+  nM = choixMonde(OFF, LM.map((m) => m[2]));
 } catch (e) {}
 async function imgMonde(n) {
   const p = fz.joinPath(dz, "eldo2_" + n);
